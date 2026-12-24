@@ -191,6 +191,17 @@ class PostService
 
     public function getInfo(string $url, $act_as_bot = false)
     {
+        if (!$this->isPubliclyRoutable($url)) {
+            return [
+                'url'         => substr($url, 0, 512),
+                'base_url'    => null,
+                'title'       => substr($url, 0, 255),
+                'description' => null,
+                'color'       => null,
+                'image_path'  => null,
+            ];
+        }
+
         $base_url = parse_url($url);
         $base_url = $base_url['scheme'] . '://' . $base_url['host'];
 
@@ -199,6 +210,8 @@ class PostService
 
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, 1);
+        curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+        curl_setopt($ch, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
         curl_setopt($ch, CURLOPT_AUTOREFERER, 1);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
         curl_setopt($ch, CURLOPT_HTTPHEADER, array('Accept: text/html'));
@@ -413,6 +426,52 @@ class PostService
     public function boolValue($value = null): bool
     {
         return filter_var($value, FILTER_VALIDATE_BOOLEAN);
+    }
+
+    private function isPubliclyRoutable(string $url): bool
+    {
+        $parts = parse_url($url);
+        if ($parts === false || empty($parts['scheme']) || empty($parts['host'])) {
+            return false;
+        }
+        if (!in_array(strtolower($parts['scheme']), ['http', 'https'], true)) {
+            return false;
+        }
+
+        $host = $parts['host'];
+        $ips = [];
+        if (filter_var($host, FILTER_VALIDATE_IP)) {
+            $ips[] = $host;
+        } else {
+            $records = @dns_get_record($host, DNS_A + DNS_AAAA);
+            if (!empty($records)) {
+                foreach ($records as $record) {
+                    if (!empty($record['ip'])) {
+                        $ips[] = $record['ip'];
+                    } elseif (!empty($record['ipv6'])) {
+                        $ips[] = $record['ipv6'];
+                    }
+                }
+            }
+            $resolved = @gethostbynamel($host);
+            if (!empty($resolved)) {
+                $ips = array_merge($ips, $resolved);
+            }
+        }
+
+        if (empty($ips)) {
+            return false;
+        }
+        foreach ($ips as $ip) {
+            if (!filter_var(
+                $ip,
+                FILTER_VALIDATE_IP,
+                FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+            )) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private function composeImagePath(string $image_path, string $base_url, string $url): string
